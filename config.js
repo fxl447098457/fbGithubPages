@@ -19,8 +19,8 @@ window.FM_CONFIG = {
                       // 注意 token 会暴露在页面源码里，公开仓库一般不需要。
 
   // ── 外观文案 ─────────────────────────────────────────────
-  title: '资源下载',
-  subtitle: '这里汇总了项目的全部发布文件，按类型归档，点击任意文件即可直接下载。',
+  title: 'Downloads',
+  subtitle: "All files published in the project's GitHub Releases, organized by type. Click any file to download.",
   showDownloadCount: true, // 是否在卡片上显示 GitHub 统计的累计下载次数
 
   // ── 文件夹分组 ───────────────────────────────────────────
@@ -28,29 +28,29 @@ window.FM_CONFIG = {
   // 想调整分组或换名字，直接改这里即可。
   folders: [
     {
-      name: '安装包',
-      desc: '可直接运行或安装的应用程序',
+      name: 'Installers',
+      desc: 'Apps you can run or install directly',
       match: '\\.(exe|msi|dmg|pkg|apk|deb|rpm|appimage)$'
     },
     {
-      name: '压缩包',
-      desc: '便携版、源码包与其他归档文件',
+      name: 'Archives',
+      desc: 'Portable builds, source snapshots and other archives',
       match: '\\.(zip|7z|rar|tar|gz|tgz|xz|bz2|zst)$'
     },
     {
-      name: '文档',
-      desc: '使用说明、更新日志与许可证',
+      name: 'Documents',
+      desc: 'Manuals, changelogs and licenses',
       match: '\\.(pdf|md|txt|docx?|xlsx?|pptx?|epub|csv)$'
     },
     {
-      name: '图片素材',
-      desc: '截图、封面与设计素材',
+      name: 'Images',
+      desc: 'Screenshots, banners and design assets',
       match: '\\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|psd)$'
     }
   ],
 
   // 没有命中任何分组规则的文件放到这里
-  uncategorized: { name: '其他文件', desc: '未归类的发布文件' },
+  uncategorized: { name: 'Other files', desc: 'Uncategorized release assets' },
 
   // ── 单个文件的描述 / 手动指定分组 ───────────────────────
   // key 是 Release 里的完整文件名。value 可以简写为描述字符串，
@@ -58,7 +58,7 @@ window.FM_CONFIG = {
   // 没写在这里的文件只显示大小、更新时间和下载次数。
   files: {
     // 示例（按需取消注释并改成你的文件名）：
-    // 'app-1.2.0-win64.exe': 'Windows 64 位安装程序（推荐）',
-    // 'app-1.2.0-macos.dmg': { desc: 'macOS 安装镜像', folder: '安装包' }
+    // 'app-1.2.0-win64.exe': 'Windows 64-bit installer (recommended)',
+    // 'app-1.2.0-macos.dmg': { desc: 'macOS disk image', folder: 'Installers' }
   }
 };

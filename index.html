@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>资源下载</title>
-  <meta name="description" content="从 GitHub Releases 同步的文件下载中心">
+  <title>Downloads</title>
+  <meta name="description" content="File downloads powered by GitHub Releases">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Cpath d='M7 11.5A1.5 1.5 0 0 1 8.5 10h4.3l2 2h8.7a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 23.5 21h-15A1.5 1.5 0 0 1 7 19.5z' fill='%23fff'/%3E%3C/svg%3E">
   <script>
     (function () {
@@ -51,14 +51,14 @@
     <div class="topbar-inner">
       <a class="brand" href="./">
         <span class="brand-icon"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg></span>
-        <span class="brand-title" id="brand-title">资源下载</span>
+        <span class="brand-title" id="brand-title">Downloads</span>
       </a>
       <div class="topbar-actions">
-        <a class="btn-ghost" id="repo-link" href="https://github.com" target="_blank" rel="noopener noreferrer" title="在 GitHub 上查看 Release">
+        <a class="btn-ghost" id="repo-link" href="https://github.com" target="_blank" rel="noopener noreferrer" title="View releases on GitHub">
           <svg class="icon" aria-hidden="true"><use href="#i-github"></use></svg>
           <span class="btn-label">GitHub</span>
         </a>
-        <button class="btn-ghost btn-icon" id="theme-toggle" type="button" title="切换浅色 / 深色主题" aria-label="切换浅色或深色主题">
+        <button class="btn-ghost btn-icon" id="theme-toggle" type="button" title="Toggle light / dark theme" aria-label="Toggle light or dark theme">
           <svg class="icon icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
           <svg class="icon icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
         </button>
@@ -69,7 +69,7 @@
   <main class="page">
     <section class="hero">
       <p class="eyebrow">GITHUB RELEASES</p>
-      <h1 id="page-title">资源下载</h1>
+      <h1 id="page-title">Downloads</h1>
       <p class="lede" id="page-subtitle"></p>
       <div class="meta-row" id="meta-row" hidden></div>
     </section>
@@ -77,24 +77,24 @@
     <div class="toolbar" id="toolbar">
       <div class="search">
         <svg class="icon search-icon" aria-hidden="true"><use href="#i-search"></use></svg>
-        <input id="search-input" type="search" placeholder="搜索文件名或描述…" autocomplete="off" spellcheck="false" aria-label="搜索文件">
-        <kbd id="search-kbd" title="按 / 快速聚焦搜索框">/</kbd>
-        <button class="search-clear" id="search-clear" type="button" aria-label="清空搜索" title="清空搜索" hidden>
+        <input id="search-input" type="search" placeholder="Search files or descriptions…" autocomplete="off" spellcheck="false" aria-label="Search files">
+        <kbd id="search-kbd" title="Press / to focus search">/</kbd>
+        <button class="search-clear" id="search-clear" type="button" aria-label="Clear search" title="Clear search" hidden>
           <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
         </button>
       </div>
-      <div class="select-wrap" title="排序方式">
-        <select id="sort-select" aria-label="排序方式">
-          <option value="name-asc">名称 A → Z</option>
-          <option value="name-desc">名称 Z → A</option>
-          <option value="size-desc">大小：从大到小</option>
-          <option value="size-asc">大小：从小到大</option>
-          <option value="time-desc">最近更新</option>
+      <div class="select-wrap" title="Sort by">
+        <select id="sort-select" aria-label="Sort by">
+          <option value="name-asc">Name A → Z</option>
+          <option value="name-desc">Name Z → A</option>
+          <option value="size-desc">Size: largest first</option>
+          <option value="size-asc">Size: smallest first</option>
+          <option value="time-desc">Recently updated</option>
         </select>
         <svg class="icon select-caret" aria-hidden="true"><use href="#i-chevron"></use></svg>
       </div>
-      <div class="select-wrap release-wrap" id="release-wrap" title="切换版本" hidden>
-        <select id="release-select" aria-label="选择版本"></select>
+      <div class="select-wrap release-wrap" id="release-wrap" title="Switch version" hidden>
+        <select id="release-select" aria-label="Select version"></select>
         <svg class="icon select-caret" aria-hidden="true"><use href="#i-chevron"></use></svg>
       </div>
     </div>
@@ -105,7 +105,7 @@
 
   <footer class="footer">
     <div class="footer-inner">
-      <span>基于 GitHub Releases 驱动</span>
+      <span>Powered by GitHub Releases</span>
       <span class="dot-sep">·</span>
       <a id="footer-link" href="https://github.com" target="_blank" rel="noopener noreferrer">GitHub</a>
     </div>
