@@ -1,4 +1,4 @@
-# Downloads · GitHub Pages 文件下载页
+# Index of FreeBasic official builds · 文件下载页
 
 **简体中文** · [English](README.en.md)
 

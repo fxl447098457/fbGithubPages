@@ -19,8 +19,9 @@ window.FM_CONFIG = {
                       // 注意 token 会暴露在页面源码里，公开仓库一般不需要。
 
   // ── 外观文案 ─────────────────────────────────────────────
-  title: 'Downloads',
-  subtitle: "All files published in the project's GitHub Releases, organized by type. Click any file to download.",
+  title: 'Index of FreeBasic official builds.',
+  brand: 'FreeBasic builds',   // 顶栏显示的短标题
+  subtitle: 'Official FreeBasic builds, organized by type. Click any file to download.',
   showDownloadCount: true, // 是否在卡片上显示 GitHub 统计的累计下载次数
 
   // ── 文件夹分组 ───────────────────────────────────────────

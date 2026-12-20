@@ -1,4 +1,4 @@
-# Downloads · GitHub Pages File Manager
+# Index of FreeBasic official builds
 
 [简体中文](README.md) · **English**
 
