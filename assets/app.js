@@ -1,7 +1,9 @@
 /* ============================================================
    资源下载 · 页面逻辑
    读取 config.js 的仓库配置 → 请求 GitHub Releases API
-   → 按规则分组 → 渲染文件卡片（点击即下载）
+   → 按规则 / layout.json 分组 → 渲染文件卡片（点击即下载）
+   管理员可用 GitHub token 解锁管理模式：新建 / 重命名 / 删除文件夹，
+   拖放文件归类，改动保存到仓库根目录的 layout.json
    ============================================================ */
 
 (function () {
@@ -39,6 +41,10 @@
     if (tg) CFG.release = tg;
   } catch (e) { /* 忽略 URL 解析问题 */ }
 
+  const OTHER_ID = '__other__';
+  const TOKEN_KEY = 'fm-gh-token';
+  const LAYOUT_FILE = 'layout.json';
+
   /* ---------- 状态 ---------- */
 
   const state = {
@@ -50,8 +56,22 @@
     loading: true,
     error: null,
     noReleases: false,
-    usingDemo: false
+    usingDemo: false,
+    // 布局（文件夹 + 文件归属）
+    hasLayout: false,
+    layout: { version: 1, folders: [], placement: {} },
+    layoutSha: null,
+    // 管理
+    manage: false,
+    authBusy: false,
+    auth: { token: '', login: '' },
+    save: { status: 'idle', error: null, savedAt: 0, timer: null, inFlight: false, dirty: false }
   };
+
+  try {
+    const savedToken = localStorage.getItem(TOKEN_KEY);
+    if (savedToken) state.auth.token = savedToken;
+  } catch (e) { /* 忽略 */ }
 
   /* ---------- DOM ---------- */
 
@@ -72,7 +92,18 @@
     repoLink: document.getElementById('repo-link'),
     footerLink: document.getElementById('footer-link'),
     themeToggle: document.getElementById('theme-toggle'),
-    toast: document.getElementById('toast')
+    toast: document.getElementById('toast'),
+    manageBtn: document.getElementById('manage-btn'),
+    manageBtnLabel: document.getElementById('manage-btn-label'),
+    newFolderBtn: document.getElementById('new-folder-btn'),
+    dialog: document.getElementById('dialog'),
+    dialogForm: document.getElementById('dialog-form'),
+    dlgTitle: document.getElementById('dlg-title'),
+    dlgBody: document.getElementById('dialog-body'),
+    dlgError: document.getElementById('dialog-error'),
+    dlgCancel: document.getElementById('dialog-cancel'),
+    dlgConfirm: document.getElementById('dialog-confirm'),
+    dlgClose: document.getElementById('dialog-close')
   };
 
   /* ---------- 工具函数 ---------- */
@@ -128,7 +159,14 @@
     clearTimeout(showToast._timer);
     showToast._timer = setTimeout(function () {
       els.toast.classList.remove('show');
-    }, 2400);
+    }, 2600);
+  }
+
+  function b64Encode(str) {
+    const bytes = new TextEncoder().encode(str);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
   }
 
   /* ---------- 文件类型 → 图标 / 配色 ---------- */
@@ -235,7 +273,7 @@
     };
   }
 
-  /* ---------- 分组与排序 ---------- */
+  /* ---------- 排序 ---------- */
 
   const COLLATOR = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
@@ -247,7 +285,39 @@
     'time-desc': function (a, b) { return (new Date(b.updatedAt) - new Date(a.updatedAt)) || COLLATOR.compare(a.name, b.name); }
   };
 
-  function compileFolders() {
+  /* ---------- 布局模型 ----------
+     layout.json:
+     {
+       "version": 1,
+       "folders": [{ "id": "cfg-0", "name": "Installers", "desc": "...", "rule": "Installers" }],
+       "placement": { "file.exe": "cfg-0", "other.bin": "__other__" }
+     }
+     - id：文件夹稳定标识，重命名不影响 placement
+     - rule：对应 config.js folders 里的原始名字，用于把「按扩展名规则」归类的新文件映射到（可能已改名的）文件夹
+     - placement：文件 → 文件夹 id 或 __other__，优先级最高
+     没有 layout.json 时，直接按 config.js 的 folders 规则动态分组（只读展示，与管理模式初始化后的结果一致）
+  */
+
+  function configFolders() {
+    const list = Array.isArray(CFG.folders) ? CFG.folders : [];
+    const out = [];
+    list.forEach(function (f, i) {
+      if (!f || !f.name) return;
+      out.push({ id: 'cfg-' + i, name: f.name, desc: f.desc || '', rule: f.name });
+    });
+    return out;
+  }
+
+  function uncConfig() {
+    const raw = CFG.uncategorized || {};
+    return { name: raw.name || 'Other files', desc: raw.desc || '' };
+  }
+
+  function effectiveFolders() {
+    return state.hasLayout ? state.layout.folders : configFolders();
+  }
+
+  function compiledRules() {
     const list = Array.isArray(CFG.folders) ? CFG.folders : [];
     return list.map(function (f) {
       if (!f || !f.name) return null;
@@ -255,61 +325,140 @@
       if (f.match) {
         try { re = new RegExp(f.match, 'i'); } catch (e) { re = null; }
       }
-      return {
-        name: f.name,
-        desc: f.desc || '',
-        re: re,
-        files: Array.isArray(f.files) ? f.files : null
-      };
+      return { name: f.name, re: re, files: Array.isArray(f.files) ? f.files : null };
     }).filter(Boolean);
   }
 
-  function groupAssets(release, query) {
-    const q = query || '';
-    const folders = compileFolders();
-    const filesCfg = CFG.files || {};
-    const uncRaw = CFG.uncategorized || {};
-    const unc = { name: uncRaw.name || 'Other files', desc: uncRaw.desc || '' };
+  // 进入管理或第一次修改前，用当前生效的文件夹生成可编辑的 layout 副本
+  function opEnsureLayout() {
+    if (state.hasLayout) return;
+    state.hasLayout = true;
+    state.layout = { version: 1, folders: configFolders(), placement: {} };
+  }
 
-    const cfgByName = new Map();
+  function normalizeLayout(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const folders = [];
+    const seen = new Set();
+    (Array.isArray(raw.folders) ? raw.folders : []).forEach(function (f, i) {
+      if (!f || typeof f.name !== 'string' || !f.name.trim()) return;
+      let id = (typeof f.id === 'string' && f.id) ? f.id : 'f-' + i;
+      if (seen.has(id)) id = id + '-' + i;
+      seen.add(id);
+      folders.push({
+        id: id,
+        name: f.name,
+        desc: typeof f.desc === 'string' ? f.desc : '',
+        rule: (typeof f.rule === 'string' && f.rule) ? f.rule : null
+      });
+    });
+    const placement = {};
+    if (raw.placement && typeof raw.placement === 'object') {
+      Object.keys(raw.placement).forEach(function (k) {
+        if (k && typeof raw.placement[k] === 'string' && raw.placement[k]) placement[k] = raw.placement[k];
+      });
+    }
+    return { version: 1, folders: folders, placement: placement };
+  }
+
+  // config.js 里新增、但 layout.json 里还没有的规则文件夹，自动补进列表
+  function mergeConfigFolders(layout) {
+    const known = new Set();
+    layout.folders.forEach(function (f) {
+      known.add(f.name);
+      if (f.rule) known.add(f.rule);
+    });
+    (Array.isArray(CFG.folders) ? CFG.folders : []).forEach(function (f, i) {
+      if (!f || !f.name || known.has(f.name)) return;
+      layout.folders.push({ id: 'rule-' + i, name: f.name, desc: f.desc || '', rule: f.name });
+      known.add(f.name);
+    });
+    return layout;
+  }
+
+  async function fetchLayout() {
+    state.hasLayout = false;
+    state.layout = { version: 1, folders: [], placement: {} };
+    state.layoutSha = null;
+    if (state.usingDemo || !CFG.owner || !CFG.repo) return;
+    try {
+      const url = 'https://raw.githubusercontent.com/' +
+        encodeURIComponent(CFG.owner) + '/' + encodeURIComponent(CFG.repo) +
+        '/HEAD/' + LAYOUT_FILE + '?t=' + Date.now();
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) return;
+      const raw = await res.json();
+      const layout = normalizeLayout(raw);
+      if (!layout) return;
+      state.layout = mergeConfigFolders(layout);
+      state.hasLayout = true;
+    } catch (e) { /* 没有或读取失败：回退到 config.js 规则 */ }
+  }
+
+  // 决定一个文件属于哪个文件夹：placement > config.files.folder > config 规则 > 其他文件
+  function resolveFolderId(asset, folders, rules) {
+    if (state.hasLayout) {
+      const pv = state.layout.placement[asset.name];
+      if (pv === OTHER_ID) return OTHER_ID;
+      if (pv && folders.some(function (f) { return f.id === pv; })) return pv;
+    }
+
+    const raw = (CFG.files || {})[asset.name];
+    const ov = typeof raw === 'string' ? { desc: raw } : (raw || {});
+    if (ov.folder) {
+      const hit = folders.find(function (f) { return f.name === ov.folder; }) ||
+        folders.find(function (f) { return f.rule === ov.folder; });
+      if (hit) return hit.id;
+    }
+
+    for (let i = 0; i < rules.length; i++) {
+      const r = rules[i];
+      const matched = (r.files && r.files.indexOf(asset.name) !== -1) || (r.re && r.re.test(asset.name));
+      if (!matched) continue;
+      const hit = folders.find(function (f) { return f.rule === r.name; }) ||
+        folders.find(function (f) { return f.name === r.name; });
+      if (hit) return hit.id;
+    }
+    return OTHER_ID;
+  }
+
+  function groupAssets(release, query, keepEmpty) {
+    const q = query || '';
+    const folders = effectiveFolders();
+    const rules = compiledRules();
+    const filesCfg = CFG.files || {};
+    const unc = uncConfig();
+
     const groups = new Map();
     const order = [];
-
-    function preRegister(name, desc) {
-      cfgByName.set(name, { name: name, desc: desc || '' });
-      if (!groups.has(name)) {
-        groups.set(name, { name: name, desc: desc || '', files: [] });
-        order.push(name);
-      }
-    }
-    folders.forEach(function (f) { preRegister(f.name, f.desc); });
-
-    function matchFolder(name) {
-      for (let i = 0; i < folders.length; i++) {
-        const f = folders[i];
-        if (f.files && f.files.indexOf(name) !== -1) return f.name;
-        if (f.re && f.re.test(name)) return f.name;
-      }
-      return unc.name;
-    }
+    folders.forEach(function (f) {
+      groups.set(f.id, { id: f.id, name: f.name, desc: f.desc || '', files: [], isOther: false });
+      order.push(f.id);
+    });
 
     release.assets.forEach(function (asset) {
+      const fid = resolveFolderId(asset, folders, rules);
       const raw = filesCfg[asset.name];
       const ov = typeof raw === 'string' ? { desc: raw } : (raw || {});
-      const folderName = ov.folder || matchFolder(asset.name);
       const desc = ov.desc != null ? String(ov.desc) : (asset.desc || '');
+      const targetName = fid === OTHER_ID ? unc.name : (groups.get(fid) ? groups.get(fid).name : '');
 
       if (q) {
-        const hay = (asset.name + ' ' + desc + ' ' + folderName).toLowerCase();
+        const hay = (asset.name + ' ' + desc + ' ' + targetName).toLowerCase();
         if (hay.indexOf(q) === -1) return;
       }
 
-      let group = groups.get(folderName);
+      let group = groups.get(fid);
       if (!group) {
-        const cfg = cfgByName.get(folderName) || (folderName === unc.name ? unc : null);
-        group = { name: folderName, desc: cfg ? (cfg.desc || '') : '', files: [] };
-        groups.set(folderName, group);
-        order.push(folderName);
+        group = {
+          id: fid,
+          name: fid === OTHER_ID ? unc.name : fid,
+          desc: fid === OTHER_ID ? unc.desc : '',
+          files: [],
+          isOther: fid === OTHER_ID
+        };
+        groups.set(fid, group);
+        order.push(fid);
       }
       group.files.push({
         name: asset.name,
@@ -324,22 +473,34 @@
 
     const sorter = SORTERS[state.sort] || SORTERS['name-asc'];
     const out = [];
-    let uncGroup = null;
-    order.forEach(function (name) {
-      const group = groups.get(name);
-      if (!group.files.length) return;
+    let otherGroup = null;
+    order.forEach(function (id) {
+      const group = groups.get(id);
+      const isOther = id === OTHER_ID;
+      // 只读模式下隐藏空文件夹；管理模式下保留空文件夹作为拖放目标（搜索时除外）
+      if (!group.files.length && !(keepEmpty && !q && !isOther)) return;
       group.files.sort(sorter);
-      if (name === unc.name) { uncGroup = group; return; }
+      if (isOther) { otherGroup = group; return; }
       out.push(group);
     });
-    if (uncGroup) out.push(uncGroup);
+    if (otherGroup && otherGroup.files.length) out.push(otherGroup);
     return out;
+  }
+
+  // 在当前版本里定位某文件（用于移动对话框 / 拖放）
+  function locateFile(fileName) {
+    const rel = getActiveRelease();
+    if (!rel) return null;
+    const asset = rel.assets.find(function (a) { return a.name === fileName; });
+    if (!asset) return null;
+    return { asset: asset, folderId: resolveFolderId(asset, effectiveFolders(), compiledRules()) };
   }
 
   /* ---------- 渲染 ---------- */
 
   function renderAll() {
     renderBanner();
+    renderManageUI();
     els.toolbar.hidden = state.loading || !!state.error || state.noReleases;
     renderMeta();
     renderVersionSelect();
@@ -364,6 +525,16 @@
     }
     renderContent();
     updateSearchUI();
+  }
+
+  function renderManageUI() {
+    const available = !state.loading && !state.error && !state.usingDemo && !state.noReleases;
+    els.manageBtn.hidden = !available;
+    els.manageBtn.classList.toggle('is-active', state.manage);
+    els.manageBtnLabel.textContent = state.manage ? 'Done' : 'Manage';
+    els.manageBtn.title = state.manage ? 'Exit manage mode' : 'Manage folders and files';
+    els.manageBtn.setAttribute('aria-pressed', String(state.manage));
+    els.newFolderBtn.hidden = !state.manage;
   }
 
   function renderContent() {
@@ -412,6 +583,7 @@
     if (state.loading) {
       b.hidden = true;
       b.innerHTML = '';
+      b.className = 'banner';
       return;
     }
     if (state.error) {
@@ -433,8 +605,30 @@
         '<code>owner</code> and <code>repo</code> to load real files from your repository\'s Releases.</div>';
       return;
     }
+    if (state.manage) {
+      b.hidden = false;
+      const s = state.save;
+      let tail = '';
+      if (s.status === 'saving') {
+        tail = '<span class="save-state is-saving"><span class="save-dot"></span>Saving…</span>';
+      } else if (s.status === 'error') {
+        tail = '<span class="save-state is-error" title="' + esc(s.error || '') + '">Save failed</span>' +
+          '<button type="button" class="btn-retry" data-action="retry-save">' +
+            '<svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>Retry</button>';
+      } else if (s.status === 'saved' || s.savedAt) {
+        const t = s.savedAt ? fullTime(new Date(s.savedAt).toISOString()) : '';
+        tail = '<span class="save-state is-saved" title="Saved at ' + esc(t) + '">' +
+          '<svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Saved</span>';
+      }
+      b.className = 'banner banner-manage' + (s.status === 'error' ? ' is-save-error' : '');
+      b.innerHTML =
+        '<svg class="icon" aria-hidden="true"><use href="#i-pencil"></use></svg>' +
+        '<div class="banner-body"><strong>Manage mode</strong> · Drag files into a folder, rename or add folders. Changes are saved to <code>' + LAYOUT_FILE + '</code> in your repository.</div>' + tail;
+      return;
+    }
     b.hidden = true;
     b.innerHTML = '';
+    b.className = 'banner';
   }
 
   function errorText(code) {
@@ -455,7 +649,7 @@
   function renderFolders(release) {
     const q = state.query.trim().toLowerCase();
     const filtering = q.length > 0;
-    const groups = groupAssets(release, q);
+    const groups = groupAssets(release, q, state.manage);
 
     if (!groups.length) {
       if (filtering) {
@@ -465,28 +659,40 @@
     }
 
     return groups.map(function (group) {
-      const collapsed = !filtering && state.collapsed.has(group.name);
+      const collapsed = !filtering && state.collapsed.has(group.id);
+      const editable = state.manage && !group.isOther;
       return '' +
-        '<section class="folder' + (collapsed ? ' collapsed' : '') + '" data-folder="' + esc(group.name) + '">' +
-          '<button type="button" class="folder-head" aria-expanded="' + String(!collapsed) + '">' +
-            '<span class="folder-icon"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg></span>' +
-            '<span class="folder-title">' +
-              '<span class="folder-title-row">' +
-                '<span class="folder-name">' + esc(group.name) + '</span>' +
-                '<span class="count">' + group.files.length + '</span>' +
+        '<section class="folder' + (collapsed ? ' collapsed' : '') + '" data-folder-id="' + esc(group.id) + '">' +
+          '<div class="folder-head">' +
+            '<button type="button" class="folder-toggle" aria-expanded="' + String(!collapsed) + '">' +
+              '<span class="folder-icon"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg></span>' +
+              '<span class="folder-title">' +
+                '<span class="folder-title-row">' +
+                  '<span class="folder-name">' + esc(group.name) + '</span>' +
+                  '<span class="count">' + group.files.length + '</span>' +
+                '</span>' +
+                (group.desc ? '<span class="folder-desc">' + esc(group.desc) + '</span>' : '') +
               '</span>' +
-              (group.desc ? '<span class="folder-desc">' + esc(group.desc) + '</span>' : '') +
-            '</span>' +
-            '<svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"></use></svg>' +
-          '</button>' +
-          '<div class="file-grid">' + group.files.map(fileCardHTML).join('') + '</div>' +
+              '<svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"></use></svg>' +
+            '</button>' +
+            (editable ?
+              '<div class="folder-actions">' +
+                '<button type="button" class="icon-btn" data-action="rename-folder" data-id="' + esc(group.id) + '" title="Rename folder" aria-label="Rename folder ' + esc(group.name) + '">' +
+                  '<svg class="icon" aria-hidden="true"><use href="#i-pencil"></use></svg></button>' +
+                '<button type="button" class="icon-btn is-danger" data-action="delete-folder" data-id="' + esc(group.id) + '" title="Delete folder" aria-label="Delete folder ' + esc(group.name) + '">' +
+                  '<svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg></button>' +
+              '</div>' : '') +
+          '</div>' +
+          '<div class="file-grid">' +
+            (group.files.length
+              ? group.files.map(function (file) { return fileCardHTML(file, group); }).join('')
+              : '<div class="folder-empty">Empty folder — drag files here</div>') +
+          '</div>' +
         '</section>';
     }).join('');
   }
 
-  function fileCardHTML(file) {
-    const demo = state.usingDemo;
-    const href = demo ? '#' : safeUrl(file.url);
+  function fileCardHTML(file, group) {
     const meta = ['<span>' + esc(formatSize(file.size)) + '</span>'];
     if (file.updatedAt) {
       meta.push('<span class="sep">·</span><span title="Last updated: ' + esc(fullTime(file.updatedAt)) + '">' +
@@ -497,15 +703,29 @@
         esc(formatNumber(file.downloads)) + (file.downloads === 1 ? ' download' : ' downloads') + '</span>');
     }
 
+    const iconHtml = '<span class="file-icon kind-' + file.kind + '"><svg class="icon" aria-hidden="true"><use href="#i-' + file.kind + '"></use></svg></span>';
+    const infoHtml = '<span class="file-info">' +
+      '<span class="file-name">' + esc(file.name) + '</span>' +
+      (file.desc ? '<span class="file-desc">' + esc(file.desc) + '</span>' : '') +
+      '<span class="file-meta">' + meta.join('') + '</span>' +
+    '</span>';
+
+    // 管理模式：可拖拽的卡片 + 移动到…按钮
+    if (state.manage) {
+      return '' +
+        '<div class="file-card is-manage" draggable="true" data-file="' + esc(file.name) + '" data-folder-id="' + esc(group.id) + '" title="Drag into another folder">' +
+          iconHtml + infoHtml +
+          '<button type="button" class="move-btn" data-action="move-file" data-file="' + esc(file.name) + '" title="Move to folder" aria-label="Move ' + esc(file.name) + ' to folder">' +
+            '<svg class="icon" aria-hidden="true"><use href="#i-folder-move"></use></svg></button>' +
+        '</div>';
+    }
+
+    const demo = state.usingDemo;
+    const href = demo ? '#' : safeUrl(file.url);
     return '' +
-      '<a class="file-card" href="' + esc(href) + '"' + (demo ? ' data-demo="1"' : '') +
+      '<a class="file-card" href="' + esc(href) + '"' + (demo ? ' data-demo="1"' : '') + ' draggable="false"' +
         ' title="Download ' + esc(file.name) + '"' + (demo ? '' : ' rel="noopener"') + '>' +
-        '<span class="file-icon kind-' + file.kind + '"><svg class="icon" aria-hidden="true"><use href="#i-' + file.kind + '"></use></svg></span>' +
-        '<span class="file-info">' +
-          '<span class="file-name">' + esc(file.name) + '</span>' +
-          (file.desc ? '<span class="file-desc">' + esc(file.desc) + '</span>' : '') +
-          '<span class="file-meta">' + meta.join('') + '</span>' +
-        '</span>' +
+        iconHtml + infoHtml +
         '<span class="dl" aria-hidden="true"><svg class="icon"><use href="#i-download"></use></svg></span>' +
       '</a>';
   }
@@ -553,6 +773,522 @@
     els.searchKbd.hidden = hasValue;
   }
 
+  /* ---------- 保存 layout.json 到仓库 ---------- */
+
+  function apiRepoBase() {
+    return 'https://api.github.com/repos/' + encodeURIComponent(CFG.owner) + '/' + encodeURIComponent(CFG.repo);
+  }
+
+  function authHeaders() {
+    return { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + state.auth.token };
+  }
+
+  function scheduleSave() {
+    state.save.status = 'saving';
+    state.save.error = null;
+    clearTimeout(state.save.timer);
+    state.save.timer = setTimeout(function () {
+      state.save.timer = null;
+      saveLayout();
+    }, 600);
+    renderBanner();
+  }
+
+  async function putLayout(knownSha) {
+    const api = apiRepoBase() + '/contents/' + LAYOUT_FILE;
+    const headers = authHeaders();
+    let sha = knownSha;
+    if (!sha) {
+      const get = await fetch(api + '?ref=HEAD', { headers: headers, cache: 'no-store' });
+      if (get.ok) {
+        const j = await get.json();
+        sha = (j && j.sha) || null;
+      } else if (get.status !== 404) {
+        throw new Error('HTTP ' + get.status);
+      }
+    }
+    const payload = {
+      message: 'chore: update layout',
+      content: b64Encode(JSON.stringify(state.layout, null, 2) + '\n')
+    };
+    if (sha) payload.sha = sha;
+    const put = await fetch(api, {
+      method: 'PUT',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, headers),
+      body: JSON.stringify(payload)
+    });
+    if (!put.ok) {
+      const msg = (put.status === 401 || put.status === 403)
+        ? 'Permission denied (HTTP ' + put.status + ')'
+        : 'HTTP ' + put.status;
+      const err = new Error(msg);
+      err.conflict = (put.status === 409 || put.status === 422);
+      throw err;
+    }
+    const data = await put.json();
+    state.layoutSha = (data && data.content && data.content.sha) || null;
+  }
+
+  async function saveLayout() {
+    if (!state.auth.token) {
+      state.save.status = 'error';
+      state.save.error = 'Not signed in';
+      renderBanner();
+      return;
+    }
+    if (state.save.inFlight) {
+      state.save.dirty = true;
+      return;
+    }
+    state.save.inFlight = true;
+    state.save.dirty = false;
+    state.save.status = 'saving';
+    state.save.error = null;
+    renderBanner();
+
+    let lastErr = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await putLayout(attempt === 0 ? state.layoutSha : null);
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (err && err.conflict) {
+          state.layoutSha = null;
+          continue;
+        }
+        break;
+      }
+    }
+
+    state.save.inFlight = false;
+    if (lastErr) {
+      state.save.status = 'error';
+      state.save.error = (lastErr && lastErr.message) ? lastErr.message : 'Unknown error';
+      renderBanner();
+      if (!state.manage) showToast('Save failed: ' + state.save.error);
+    } else {
+      state.save.status = 'saved';
+      state.save.savedAt = Date.now();
+      state.save.error = null;
+      renderBanner();
+    }
+    if (state.save.dirty) {
+      state.save.dirty = false;
+      scheduleSave();
+    }
+  }
+
+  /* ---------- 管理操作 ---------- */
+
+  function afterLayoutChange() {
+    if (!state.manage) return;
+    renderAll();
+    scheduleSave();
+  }
+
+  function folderNameExists(name, exceptId) {
+    const lower = name.toLowerCase();
+    if (lower === uncConfig().name.toLowerCase()) return true;
+    return effectiveFolders().some(function (f) {
+      return f.id !== exceptId && f.name.toLowerCase() === lower;
+    });
+  }
+
+  function createFolder(name, desc) {
+    opEnsureLayout();
+    const id = 'f-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    state.layout.folders.push({ id: id, name: name, desc: desc || '', rule: null });
+    afterLayoutChange();
+  }
+
+  function renameFolder(id, name, desc) {
+    opEnsureLayout();
+    const folder = state.layout.folders.find(function (f) { return f.id === id; });
+    if (!folder) return;
+    folder.name = name;
+    if (desc != null) folder.desc = desc;
+    afterLayoutChange();
+  }
+
+  function deleteFolder(id) {
+    if (!state.hasLayout) return;
+    state.layout.folders = state.layout.folders.filter(function (f) { return f.id !== id; });
+    Object.keys(state.layout.placement).forEach(function (k) {
+      if (state.layout.placement[k] === id) delete state.layout.placement[k];
+    });
+    afterLayoutChange();
+  }
+
+  function moveFile(fileName, targetId) {
+    opEnsureLayout();
+    if (targetId !== OTHER_ID && !state.layout.folders.some(function (f) { return f.id === targetId; })) return;
+    const loc = locateFile(fileName);
+    if (!loc || loc.folderId === targetId) return;
+    state.layout.placement[fileName] = targetId;
+    afterLayoutChange();
+  }
+
+  function countFilesInFolder(folderId) {
+    const rel = getActiveRelease();
+    if (!rel) return 0;
+    const folders = effectiveFolders();
+    const rules = compiledRules();
+    return rel.assets.filter(function (a) { return resolveFolderId(a, folders, rules) === folderId; }).length;
+  }
+
+  /* ---------- 对话框 ---------- */
+
+  const dialogState = { onSubmit: null, busy: false, prevLabel: '' };
+
+  function openDialog(opts) {
+    dialogState.onSubmit = opts.onSubmit || null;
+    dialogState.busy = false;
+    dialogState.prevLabel = '';
+    els.dlgTitle.textContent = opts.title || '';
+    els.dlgBody.innerHTML = opts.bodyHtml || '';
+    els.dlgError.hidden = true;
+    els.dlgError.textContent = '';
+    els.dlgConfirm.disabled = false;
+    els.dlgCancel.disabled = false;
+    els.dlgConfirm.className = 'btn-primary' + (opts.danger ? ' is-danger' : '');
+    els.dlgConfirm.textContent = opts.confirmLabel || 'Save';
+    els.dlgCancel.textContent = opts.cancelLabel || 'Cancel';
+    els.dialog.classList.remove('is-busy');
+
+    if (typeof els.dialog.showModal === 'function' && !els.dialog.open) {
+      try { els.dialog.showModal(); } catch (e) { els.dialog.setAttribute('open', ''); }
+    } else if (!els.dialog.open) {
+      els.dialog.setAttribute('open', '');
+    }
+
+    if (opts.focus !== false) {
+      const first = els.dlgBody.querySelector('input:not([type="radio"])') ||
+        els.dlgBody.querySelector('input[type="radio"]:checked');
+      if (first) {
+        try {
+          first.focus();
+          if (first.select && first.type !== 'radio') first.select();
+        } catch (e) { /* 忽略 */ }
+      }
+    }
+  }
+
+  function closeDialog() {
+    dialogState.onSubmit = null;
+    dialogState.busy = false;
+    if (typeof els.dialog.close === 'function') {
+      try { els.dialog.close(); } catch (e) { /* 忽略 */ }
+    }
+    els.dialog.removeAttribute('open');
+  }
+
+  function setDialogError(msg) {
+    els.dlgError.textContent = msg || '';
+    els.dlgError.hidden = !msg;
+  }
+
+  function setDialogBusy(busy, label) {
+    dialogState.busy = busy;
+    els.dlgConfirm.disabled = busy;
+    els.dlgCancel.disabled = busy;
+    els.dlgClose.disabled = busy;
+    els.dialog.classList.toggle('is-busy', busy);
+    if (busy) {
+      dialogState.prevLabel = els.dlgConfirm.textContent;
+      els.dlgConfirm.textContent = label || 'Working…';
+    } else if (dialogState.prevLabel) {
+      els.dlgConfirm.textContent = dialogState.prevLabel;
+      dialogState.prevLabel = '';
+    }
+  }
+
+  function getFieldValue(name) {
+    const el = els.dlgBody.querySelector('[name="' + name + '"]');
+    return el ? el.value : '';
+  }
+
+  function folderFieldsHtml(name, desc) {
+    return '' +
+      '<label class="field"><span>Name</span>' +
+        '<input type="text" name="folder-name" maxlength="40" autocomplete="off" spellcheck="false" placeholder="e.g. Drivers" value="' + esc(name || '') + '" required>' +
+      '</label>' +
+      '<label class="field"><span>Description <em>optional</em></span>' +
+        '<input type="text" name="folder-desc" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Shown under the folder name" value="' + esc(desc || '') + '">' +
+      '</label>';
+  }
+
+  function openNewFolderDialog() {
+    openDialog({
+      title: 'New folder',
+      confirmLabel: 'Create',
+      bodyHtml: folderFieldsHtml('', ''),
+      onSubmit: function () {
+        const name = getFieldValue('folder-name').trim();
+        const desc = getFieldValue('folder-desc').trim();
+        if (!name) return setDialogError('Please enter a folder name.');
+        if (folderNameExists(name, null)) return setDialogError('A folder with this name already exists.');
+        createFolder(name, desc);
+        closeDialog();
+      }
+    });
+  }
+
+  function openRenameFolderDialog(id) {
+    const folder = effectiveFolders().find(function (f) { return f.id === id; });
+    if (!folder) return;
+    openDialog({
+      title: 'Rename folder',
+      confirmLabel: 'Save',
+      bodyHtml: folderFieldsHtml(folder.name, folder.desc),
+      onSubmit: function () {
+        const name = getFieldValue('folder-name').trim();
+        const desc = getFieldValue('folder-desc').trim();
+        if (!name) return setDialogError('Please enter a folder name.');
+        if (folderNameExists(name, id)) return setDialogError('A folder with this name already exists.');
+        renameFolder(id, name, desc);
+        closeDialog();
+      }
+    });
+  }
+
+  function openDeleteFolderDialog(id) {
+    const folder = effectiveFolders().find(function (f) { return f.id === id; });
+    if (!folder) return;
+    const n = countFilesInFolder(id);
+    let msg = 'The folder <strong>' + esc(folder.name) + '</strong> will be removed.';
+    if (n > 0) {
+      msg += ' ' + n + (n === 1 ? ' file' : ' files') +
+        ' inside will fall back to automatic grouping (usually Other files).';
+    }
+    openDialog({
+      title: 'Delete folder?',
+      confirmLabel: 'Delete',
+      danger: true,
+      focus: false,
+      bodyHtml: '<p class="dlg-text">' + msg + '</p>',
+      onSubmit: function () {
+        deleteFolder(id);
+        closeDialog();
+      }
+    });
+  }
+
+  function openMoveDialog(fileName) {
+    const loc = locateFile(fileName);
+    if (!loc) return;
+    const folders = effectiveFolders();
+    const unc = uncConfig();
+    const options = folders.map(function (f) { return { value: f.id, label: f.name }; });
+    options.push({ value: OTHER_ID, label: unc.name });
+    const bodyHtml =
+      '<p class="dlg-filename">' + esc(fileName) + '</p>' +
+      '<div class="dlg-options">' + options.map(function (o) {
+        return '<label class="dlg-option">' +
+          '<input type="radio" name="target" value="' + esc(o.value) + '"' + (o.value === loc.folderId ? ' checked' : '') + '>' +
+          '<span class="dlg-option-label">' + esc(o.label) + '</span>' +
+        '</label>';
+      }).join('') + '</div>';
+    openDialog({
+      title: 'Move to folder',
+      confirmLabel: 'Move',
+      focus: false,
+      bodyHtml: bodyHtml,
+      onSubmit: function () {
+        const checked = els.dlgBody.querySelector('input[name="target"]:checked');
+        if (!checked) return setDialogError('Pick a folder first.');
+        moveFile(fileName, checked.value);
+        closeDialog();
+      }
+    });
+  }
+
+  async function verifyToken(token) {
+    try {
+      const headers = { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + token };
+      const ures = await fetch('https://api.github.com/user', { headers: headers, cache: 'no-store' });
+      if (ures.status === 401 || ures.status === 403) return { ok: false, reason: 'invalid' };
+      if (!ures.ok) return { ok: false, reason: 'network' };
+      const uj = await ures.json();
+
+      const rres = await fetch(apiRepoBase(), { headers: headers, cache: 'no-store' });
+      if (rres.status === 401) return { ok: false, reason: 'invalid' };
+      if (rres.status === 403 || rres.status === 404) return { ok: false, reason: 'noaccess' };
+      if (!rres.ok) return { ok: false, reason: 'network' };
+      const rj = await rres.json();
+      const p = rj.permissions || {};
+      if (!(p.push || p.admin || p.maintain)) return { ok: false, reason: 'readonly', login: uj.login || '' };
+      return { ok: true, login: uj.login || '' };
+    } catch (e) {
+      return { ok: false, reason: 'network' };
+    }
+  }
+
+  function authErrorText(reason) {
+    if (reason === 'readonly') return 'This token cannot write to the repository. Set Contents permission to Read and write and approve the repository.';
+    if (reason === 'noaccess') return 'This token has no access to ' + CFG.owner + '/' + CFG.repo + '.';
+    if (reason === 'network') return 'Could not reach GitHub. Check your connection and try again.';
+    return 'Token is invalid or expired.';
+  }
+
+  function openAuthDialog(message) {
+    openDialog({
+      title: 'Manage files',
+      confirmLabel: 'Unlock',
+      bodyHtml:
+        (message ? '<p class="dlg-text dlg-note">' + esc(message) + '</p>' : '') +
+        '<p class="dlg-text">To edit folders you need a GitHub token with write access to this repository.</p>' +
+        '<ol class="dlg-steps">' +
+          '<li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Fine-grained tokens</a> and create a token for <code>' + esc(CFG.owner + '/' + CFG.repo) + '</code>.</li>' +
+          '<li>Set <strong>Contents</strong> permission to <strong>Read and write</strong>.</li>' +
+          '<li>Paste the token below. It is stored only in this browser.</li>' +
+        '</ol>' +
+        '<label class="field"><span>GitHub token</span>' +
+          '<input type="password" name="token" autocomplete="off" spellcheck="false" placeholder="github_pat_…" required>' +
+        '</label>',
+      onSubmit: async function () {
+        const token = getFieldValue('token').trim();
+        if (!token) return setDialogError('Paste your token first.');
+        setDialogBusy(true, 'Checking…');
+        const res = await verifyToken(token);
+        if (!res.ok) {
+          setDialogBusy(false);
+          setDialogError(authErrorText(res.reason));
+          return;
+        }
+        state.auth.token = token;
+        state.auth.login = res.login || '';
+        try { localStorage.setItem(TOKEN_KEY, token); } catch (e) { /* 忽略 */ }
+        setDialogBusy(false);
+        closeDialog();
+        enterManage();
+      }
+    });
+  }
+
+  /* ---------- 管理会话 ---------- */
+
+  function enterManage() {
+    state.manage = true;
+    opEnsureLayout();
+    state.collapsed.clear();
+    if (state.save.status === 'saved') state.save.status = 'idle';
+    renderAll();
+  }
+
+  function exitManage() {
+    state.manage = false;
+    state.collapsed.clear();
+    if (state.save.timer) {
+      clearTimeout(state.save.timer);
+      state.save.timer = null;
+      saveLayout();
+    }
+    renderAll();
+  }
+
+  async function onManageClick() {
+    if (state.manage) { exitManage(); return; }
+    if (state.loading || state.error || state.usingDemo || state.authBusy) return;
+
+    if (state.auth.token) {
+      state.authBusy = true;
+      renderBanner();
+      const res = await verifyToken(state.auth.token);
+      state.authBusy = false;
+      renderBanner();
+      if (res.ok) {
+        state.auth.login = res.login || '';
+        enterManage();
+        return;
+      }
+      if (res.reason === 'network') {
+        showToast('Could not reach GitHub. Check your connection and try again.');
+        return;
+      }
+      state.auth.token = '';
+      try { localStorage.removeItem(TOKEN_KEY); } catch (e) { /* 忽略 */ }
+      openAuthDialog(res.reason === 'readonly'
+        ? 'Your saved token no longer has write access. Please create a new one.'
+        : 'Your saved token is no longer valid. Please sign in again.');
+      return;
+    }
+    openAuthDialog('');
+  }
+
+  /* ---------- 拖放 ---------- */
+
+  const dragState = { fileName: null, fromFolder: null, targetEl: null };
+
+  function clearDropTarget() {
+    if (dragState.targetEl) dragState.targetEl.classList.remove('drop-target');
+    dragState.targetEl = null;
+  }
+
+  function onDragStart(e) {
+    if (!state.manage) return;
+    const card = e.target && e.target.closest ? e.target.closest('.file-card.is-manage') : null;
+    if (!card) return;
+    dragState.fileName = card.getAttribute('data-file');
+    dragState.fromFolder = card.getAttribute('data-folder-id');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', dragState.fileName || ''); } catch (err) { /* 忽略 */ }
+    }
+    card.classList.add('dragging');
+    document.body.classList.add('is-dragging');
+  }
+
+  function onDragEnd() {
+    clearDropTarget();
+    document.body.classList.remove('is-dragging');
+    const dragging = els.content.querySelectorAll('.file-card.dragging');
+    for (let i = 0; i < dragging.length; i++) dragging[i].classList.remove('dragging');
+    dragState.fileName = null;
+    dragState.fromFolder = null;
+  }
+
+  function onDragOver(e) {
+    if (!state.manage || !dragState.fileName) return;
+    const section = e.target && e.target.closest ? e.target.closest('.folder') : null;
+    if (!section) return;
+    e.preventDefault();
+    if (e.dataTransfer) {
+      try { e.dataTransfer.dropEffect = 'move'; } catch (err) { /* 忽略 */ }
+    }
+    if (dragState.targetEl !== section) {
+      clearDropTarget();
+      section.classList.add('drop-target');
+      dragState.targetEl = section;
+    }
+  }
+
+  function onDrop(e) {
+    if (!state.manage) return;
+    const section = e.target && e.target.closest ? e.target.closest('.folder') : null;
+    if (!section) return;
+    e.preventDefault();
+    const targetId = section.getAttribute('data-folder-id');
+    let fileName = dragState.fileName;
+    if (!fileName && e.dataTransfer && e.dataTransfer.getData) {
+      try { fileName = e.dataTransfer.getData('text/plain'); } catch (err) { fileName = null; }
+    }
+    const fromFolder = dragState.fromFolder;
+    clearDropTarget();
+    document.body.classList.remove('is-dragging');
+    dragState.fileName = null;
+    dragState.fromFolder = null;
+    if (!fileName || !targetId || targetId === fromFolder) return;
+    moveFile(fileName, targetId);
+  }
+
+  function onDragLeave(e) {
+    if (!dragState.fileName) return;
+    const to = e.relatedTarget;
+    if (!to || !els.content.contains(to)) clearDropTarget();
+  }
+
   /* ---------- 主题 ---------- */
 
   function toggleTheme() {
@@ -568,6 +1304,8 @@
     const rel = normalizeRelease(buildDemoRelease());
     state.usingDemo = true;
     state.noReleases = false;
+    state.manage = false;
+    state.hasLayout = false;
     state.releases = [rel];
     state.activeTag = rel.tag;
     state.loading = false;
@@ -585,6 +1323,7 @@
     state.error = null;
     state.noReleases = false;
     state.usingDemo = false;
+    state.manage = false;
     renderAll();
 
     const controller = new AbortController();
@@ -593,9 +1332,7 @@
     try {
       const headers = { Accept: 'application/vnd.github+json' };
       if (CFG.token) headers.Authorization = 'Bearer ' + CFG.token;
-      const url = 'https://api.github.com/repos/' +
-        encodeURIComponent(CFG.owner) + '/' + encodeURIComponent(CFG.repo) +
-        '/releases?per_page=50';
+      const url = apiRepoBase() + '/releases?per_page=50';
 
       const res = await fetch(url, { headers: headers, signal: controller.signal });
       if (!res.ok) {
@@ -605,6 +1342,8 @@
       }
 
       const data = await res.json();
+      await fetchLayout();
+
       const list = (Array.isArray(data) ? data : [])
         .filter(function (r) { return r && !r.draft; })
         .map(normalizeRelease);
@@ -647,8 +1386,13 @@
     const target = e.target;
     if (!target || !target.closest) return;
 
-    if (target.closest('[data-action="clear-search"]')) {
-      clearSearch();
+    const actionEl = target.closest('[data-action]');
+    if (actionEl) {
+      const action = actionEl.getAttribute('data-action');
+      if (action === 'clear-search') { clearSearch(); return; }
+      if (action === 'rename-folder') { openRenameFolderDialog(actionEl.getAttribute('data-id')); return; }
+      if (action === 'delete-folder') { openDeleteFolderDialog(actionEl.getAttribute('data-id')); return; }
+      if (action === 'move-file') { openMoveDialog(actionEl.getAttribute('data-file')); return; }
       return;
     }
 
@@ -659,15 +1403,15 @@
       return;
     }
 
-    const head = target.closest('.folder-head');
-    if (head) {
-      const section = head.closest('.folder');
+    const toggle = target.closest('.folder-toggle');
+    if (toggle) {
+      const section = toggle.closest('.folder');
       if (!section) return;
-      const name = section.getAttribute('data-folder') || '';
+      const id = section.getAttribute('data-folder-id') || '';
       const collapsed = section.classList.toggle('collapsed');
-      head.setAttribute('aria-expanded', String(!collapsed));
-      if (collapsed) state.collapsed.add(name);
-      else state.collapsed.delete(name);
+      toggle.setAttribute('aria-expanded', String(!collapsed));
+      if (collapsed) state.collapsed.add(id);
+      else state.collapsed.delete(id);
     }
   }
 
@@ -693,11 +1437,44 @@
     });
 
     els.themeToggle.addEventListener('click', toggleTheme);
+    els.manageBtn.addEventListener('click', onManageClick);
+    els.newFolderBtn.addEventListener('click', openNewFolderDialog);
+
     els.content.addEventListener('click', onContentClick);
+    els.content.addEventListener('dragstart', onDragStart);
+    els.content.addEventListener('dragend', onDragEnd);
+    els.content.addEventListener('dragover', onDragOver);
+    els.content.addEventListener('drop', onDrop);
+    els.content.addEventListener('dragleave', onDragLeave);
 
     els.banner.addEventListener('click', function (e) {
-      const btn = e.target.closest && e.target.closest('[data-action="retry"]');
-      if (btn) loadReleases();
+      const btn = e.target.closest && e.target.closest('[data-action]');
+      if (!btn) return;
+      const action = btn.getAttribute('data-action');
+      if (action === 'retry') loadReleases();
+      else if (action === 'retry-save') saveLayout();
+    });
+
+    // 对话框
+    els.dlgCancel.addEventListener('click', closeDialog);
+    els.dlgClose.addEventListener('click', closeDialog);
+
+    els.dialogForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (dialogState.busy || !dialogState.onSubmit) return;
+      dialogState.onSubmit();
+    });
+
+    els.dialog.addEventListener('click', function (e) {
+      if (e.target === els.dialog && !dialogState.busy) closeDialog();
+    });
+
+    els.dialog.addEventListener('cancel', function (e) {
+      if (dialogState.busy) {
+        if (e && e.preventDefault) e.preventDefault();
+        return;
+      }
+      dialogState.onSubmit = null;
     });
 
     document.addEventListener('keydown', function (e) {
@@ -705,7 +1482,8 @@
       const editing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' ||
         t.tagName === 'SELECT' || t.isContentEditable);
 
-      if (!editing && (e.key === '/' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k'))) {
+      if (!editing && !(els.dialog && els.dialog.open) &&
+        (e.key === '/' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k'))) {
         e.preventDefault();
         els.search.focus();
         els.search.select();
@@ -714,6 +1492,13 @@
       if (e.key === 'Escape' && t === els.search) {
         if (els.search.value) clearSearch();
         else els.search.blur();
+      }
+    });
+
+    window.addEventListener('beforeunload', function (e) {
+      if (state.manage && (state.save.timer || state.save.inFlight || state.save.status === 'error')) {
+        e.preventDefault();
+        e.returnValue = '';
       }
     });
   }

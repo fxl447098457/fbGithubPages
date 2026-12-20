@@ -11,6 +11,7 @@
 - 零构建、零依赖：原生 HTML / CSS / JS，推送到 GitHub Pages 即用
 - 自动同步：发 Release、上传附件后页面自动出现新文件，无需重新部署
 - 按类型分组、搜索（`/` 或 `Ctrl / ⌘ + K`）、排序、文件夹折叠、多版本切换
+- 管理模式：仓库 owner 用 GitHub token 解锁后可新建 / 重命名 / 删除文件夹，拖放文件归类，改动保存到 `layout.json`
 - 浅色 / 深色主题（默认跟随系统，可手动切换）
 - 响应式布局，适配移动端
 - 仓库无 Release、加载失败、搜索无结果都有明确的状态提示
@@ -22,6 +23,28 @@
 3. 想给某个文件加描述或手动指定分组，在 `config.js` 的 `files` 里按完整文件名添加即可。
 
 > 文件按扩展名自动归类：安装程序 → Installers，压缩包 → Archives，文档 → Documents，图片 → Images，其余 → Other files。规则可在 `config.js` 的 `folders` 里调整。
+
+## 管理模式（仓库 owner）
+
+页面顶部有一个 **Manage** 按钮，仓库 owner（或有写权限的协作者）可以用它整理文件归类：
+
+1. 点击 **Manage**，粘贴一个 GitHub **fine-grained token**：
+   - 打开 [Fine-grained tokens](https://github.com/settings/personal-access-tokens/new) 新建 token
+   - Repository access 只选本仓库，权限里把 **Contents** 设为 **Read and write**
+2. 解锁后进入管理模式（顶部出现 Manage mode 提示条）：
+   - **New folder**：新建文件夹，可填写名称和描述
+   - 文件夹右侧的 ✎ / 🗑：重命名（顺便可改描述）或删除文件夹；删除后里面的文件会回到自动分组
+   - **拖拽文件卡片**到任意文件夹即可归类；也可以点卡片右侧的文件夹按钮，用菜单选择
+   - 每次改动自动保存到仓库根目录的 `layout.json`（连续操作合并成一次提交），顶部显示 Saving… / Saved / Save failed，失败可点 Retry
+3. 点 **Done** 退出；之后普通访客刷新页面就能看到同样的整理结果。
+
+说明：
+
+- token 只保存在你自己的浏览器（localStorage），不会随页面发布；用完可在 GitHub 随时撤销，公共电脑上用完建议撤销。
+- 普通访客只读、不需要 token，只能看到整理后的结果。
+- 没被手动拖过的文件（包括以后新发布的 Release 文件）仍按 `config.js` 的 `folders` 规则归类；被拖过的文件始终跟随你的设置，即使它符合某条规则。
+- 想恢复纯规则分组：删除仓库里的 `layout.json` 即可（或把它恢复到历史版本）。
+- `layout.json` 结构：`folders`（`id` / `name` / `desc` / `rule`）和 `placement`（文件名 → 文件夹 id，`__other__` 表示其他文件）。`rule` 记录该文件夹对应的 `config.js` 规则名，重命名不会影响规则归类。
 
 ## 配置说明（`config.js`）
 
@@ -94,6 +117,7 @@ index.html?repo=octocat/Hello-World&tag=v1.0
 .
 ├── index.html        # 页面结构 + 内联 SVG 图标（界面文案为英文）
 ├── config.js         # 仓库、文案、文件夹分组、文件描述
+├── layout.json       # 可选：首次在管理模式改动后自动生成，记录文件夹与文件归属
 ├── assets/
 │   ├── style.css     # 样式（浅色 / 深色双主题）
 │   └── app.js        # 数据加载、分组、搜索、排序、渲染
