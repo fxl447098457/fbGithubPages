@@ -10,9 +10,10 @@ A zero-build static download page that reads the attachments (assets) of GitHub 
 
 The page currently reads the Releases of `freebasic/fbc` and lets visitors switch between versions:
 
-- The "Source code (zip / tar.gz)" entries GitHub adds to every release page are not part of the release assets, so they never appear
-- `exclude` in `config.js` additionally hides assets whose names contain `source` (such as `FreeBASIC-1.10.1-source-bootstrap.tar.xz`)
-- **Note:** the GitHub Releases of `freebasic/fbc` only contain the source bootstrap archive `FreeBASIC-x.y.z-source-bootstrap.tar.xz` and the checksum file `sha1sums.txt` (older versions use `sha1sums.txt.gz`). There are no Windows / Linux compiled binaries there; after filtering out source packages, each version only shows the checksum file
+- Every file in a release is shown — nothing is filtered (`exclude` is empty by default), so future files cannot be accidentally hidden
+- Each version lists its assets (`FreeBASIC-x.y.z-source-bootstrap.tar.xz` and `sha1sums.txt`) plus GitHub's auto-generated `Source code (zip)` and `Source code (tar.gz)` archives (linked straight to `github.com/.../archive/refs/tags/<tag>.zip` / `.tar.gz`)
+- To hide the auto-generated source archives, set `showSourceCode` to `false`
+- **Note:** the GitHub Releases of `freebasic/fbc` contain no Windows / Linux compiled binaries (official binaries are hosted on SourceForge)
 - To point the page at your own repository, change `owner` / `repo` to that repository and `layoutOwner` / `layoutRepo` to your site repository
 
 ## Features
@@ -56,8 +57,9 @@ Notes:
 | `layoutOwner` / `layoutRepo` | Optional. Repository where manage mode saves `layout.json` (currently `fxl447098457/fbGithubPages`); defaults to `owner` / `repo` |
 | `release` | `'latest'` = newest stable release; or pin a specific tag such as `'1.10.1'` |
 | `token` | Optional. Unauthenticated API calls are limited to 60 per hour; a token raises it to 5000. **It will be visible in the page source**, so it is usually unnecessary for a public repository. |
-| `exclude` | Regex (case-insensitive) matching file names to hide. Currently filters out source packages containing `source`. |
-| `title` / `brand` / `subtitle` | Browser & page title / short top-bar title / subtitle |
+| `exclude` | Optional. Regex (case-insensitive) of file names to hide; empty = show everything (currently empty) |
+| `showSourceCode` | Whether to also show GitHub's auto-generated `Source code (zip / tar.gz)` archives (currently `true`) |
+| `title` / `brand` / `subtitle` | Browser & page title / short top-bar title; `subtitle` is optional and hidden by default |
 | `showDownloadCount` | Whether to show the cumulative download count reported by GitHub |
 | `folders` | Folder grouping rules; matched in array order, first match wins |
 | `uncategorized` | Files matching no rule go here (shown last) |

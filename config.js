@@ -2,8 +2,8 @@
  * ============================================================
  *  站点配置
  * ============================================================
- *  owner / repo：数据源仓库。页面读取这个仓库 Releases 里的资产（assets）
- *  并展示为下载列表（当前为 freebasic/fbc）。
+ *  owner / repo：数据源仓库。页面读取这个仓库 Releases 里的全部文件
+ *  （assets + GitHub 自动生成的 Source code 归档）并展示为下载列表（当前为 freebasic/fbc）。
  *
  *  layoutOwner / layoutRepo：管理模式保存 layout.json 的仓库。
  *  数据源是别人的仓库时，填你自己的站点仓库；不填则与 owner / repo 相同。
@@ -27,16 +27,18 @@ window.FM_CONFIG = {
   // token: '',       // 可选：匿名调用 API 每小时 60 次，填 token 可到 5000 次。
                       // 注意 token 会暴露在页面源码里，公开仓库一般不需要。
 
-  // ── 过滤 ─────────────────────────────────────────────────
-  // 不展示的文件名（正则，不区分大小写）。GitHub Release 页面自动生成的
-  // "Source code (zip / tar.gz)" 本来就不在 assets 里，不会出现；
-  // 这里额外排除真正的源码包（例如 FreeBASIC-1.10.1-source-bootstrap.tar.xz）。
-  exclude: '[-_.]source([-_.]|$)',
+  // ── 过滤（可选） ─────────────────────────────────────────
+  // 不展示的文件名（正则，不区分大小写）。留空 = Release 里的文件全部显示，不会漏掉任何文件。
+  // 例：想藏掉源码包可以写 '[-_.]source([-_.]|$)'。
+  exclude: '',
+
+  // 是否同时显示 GitHub 为每个版本自动生成的 "Source code (zip / tar.gz)" 归档
+  showSourceCode: true,
 
   // ── 外观文案 ─────────────────────────────────────────────
   title: 'Index of FreeBasic official builds.',
   brand: 'FreeBasic builds',   // 顶栏显示的短标题
-  subtitle: 'Official FreeBasic builds, organized by type. Click any file to download.',
+  // subtitle: '',             // 可选：标题下方的说明文字（默认不显示，保持页面简洁）
   showDownloadCount: true, // 是否在卡片上显示 GitHub 统计的累计下载次数
 
   // ── 文件夹分组 ───────────────────────────────────────────
@@ -62,6 +64,11 @@ window.FM_CONFIG = {
       name: 'Images',
       desc: 'Screenshots, banners and design assets',
       match: '\\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|psd)$'
+    },
+    {
+      name: 'Source code',
+      desc: 'Source archives generated automatically for each version',
+      files: ['Source code (zip)', 'Source code (tar.gz)']
     }
   ],
 

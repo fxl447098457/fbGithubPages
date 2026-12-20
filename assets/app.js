@@ -20,8 +20,8 @@
     token: '',
     title: 'Index of FreeBasic official builds.',
     brand: '',
-    subtitle: '',
     folders: [],
+    showSourceCode: true,
     uncategorized: { name: 'Other files', desc: '' },
     files: {},
     showDownloadCount: true,
@@ -101,7 +101,6 @@
   const els = {
     brandTitle: document.getElementById('brand-title'),
     title: document.getElementById('page-title'),
-    subtitle: document.getElementById('page-subtitle'),
     meta: document.getElementById('meta-row'),
     toolbar: document.getElementById('toolbar'),
     banner: document.getElementById('banner'),
@@ -219,26 +218,51 @@
 
   /* ---------- 数据归一化 ---------- */
 
+  function encodeTagPath(tag) {
+    return String(tag).split('/').map(encodeURIComponent).join('/');
+  }
+
+  // GitHub 为每个 Release 自动生成的源码归档（不在 assets 里）：用 github.com/archive 直链
+  function sourceArchiveAssets(raw, tag, publishedAt) {
+    if (!CFG.showSourceCode) return [];
+    if (!raw.zipball_url && !raw.tarball_url) return []; // 演示数据等非真实接口数据不加
+    if (!tag) return [];
+    const base = 'https://github.com/' + encodeURIComponent(CFG.owner) + '/' + encodeURIComponent(CFG.repo) +
+      '/archive/refs/tags/' + encodeTagPath(tag);
+    return [
+      { name: 'Source code (zip)', size: null, updatedAt: publishedAt, url: base + '.zip', desc: '', downloads: null, kind: 'archive' },
+      { name: 'Source code (tar.gz)', size: null, updatedAt: publishedAt, url: base + '.tar.gz', desc: '', downloads: null, kind: 'archive' }
+    ];
+  }
+
   function normalizeRelease(raw) {
-    const assets = Array.isArray(raw.assets) ? raw.assets : [];
+    const rawAssets = Array.isArray(raw.assets) ? raw.assets : [];
     const publishedAt = raw.publishedAt || raw.published_at || raw.created_at || '';
+    const tag = raw.tag || raw.tag_name || '';
+
+    const assets = rawAssets.map(function (a) {
+      return {
+        name: a.name || '',
+        size: typeof a.size === 'number' ? a.size : null,
+        updatedAt: a.updatedAt || a.updated_at || a.created_at || publishedAt,
+        // 浏览器可直接下载的地址优先（a.url 是 API 端点，匿名打开只会返回 JSON）
+        url: a.browser_download_url || a.url || '',
+        desc: a.desc || '',
+        downloads: typeof a.downloads === 'number' ? a.downloads : (typeof a.download_count === 'number' ? a.download_count : null)
+      };
+    }).filter(function (a) { return !!a.name && !isExcludedFile(a.name); });
+
+    sourceArchiveAssets(raw, tag, publishedAt).forEach(function (a) {
+      if (!assets.some(function (x) { return x.name === a.name; })) assets.push(a);
+    });
+
     return {
-      tag: raw.tag || raw.tag_name || '',
+      tag: tag,
       name: raw.name || raw.tag_name || '',
       publishedAt: publishedAt,
       htmlUrl: raw.htmlUrl || raw.html_url || '',
       prerelease: !!raw.prerelease,
-      assets: assets.map(function (a) {
-        return {
-          name: a.name || '',
-          size: typeof a.size === 'number' ? a.size : 0,
-          updatedAt: a.updatedAt || a.updated_at || a.created_at || publishedAt,
-          // 浏览器可直接下载的地址优先（a.url 是 API 端点，匿名打开只会返回 JSON）
-          url: a.browser_download_url || a.url || '',
-          desc: a.desc || '',
-          downloads: typeof a.downloads === 'number' ? a.downloads : (typeof a.download_count === 'number' ? a.download_count : null)
-        };
-      }).filter(function (a) { return !!a.name && !isExcludedFile(a.name); })
+      assets: assets
     };
   }
 
@@ -488,7 +512,7 @@
         url: asset.url,
         downloads: asset.downloads,
         desc: desc,
-        kind: fileKind(asset.name)
+        kind: asset.kind || fileKind(asset.name)
       });
     });
 
@@ -712,13 +736,17 @@
   }
 
   function fileCardHTML(file, group) {
-    const meta = ['<span>' + esc(formatSize(file.size)) + '</span>'];
+    const meta = [];
+    const sizeText = formatSize(file.size);
+    if (sizeText !== '—') meta.push('<span>' + esc(sizeText) + '</span>');
     if (file.updatedAt) {
-      meta.push('<span class="sep">·</span><span title="Last updated: ' + esc(fullTime(file.updatedAt)) + '">' +
+      if (meta.length) meta.push('<span class="sep">·</span>');
+      meta.push('<span title="Last updated: ' + esc(fullTime(file.updatedAt)) + '">' +
         esc(formatDate(file.updatedAt)) + '</span>');
     }
     if (CFG.showDownloadCount && typeof file.downloads === 'number') {
-      meta.push('<span class="sep">·</span><span class="dl-count" title="Total downloads">' +
+      if (meta.length) meta.push('<span class="sep">·</span>');
+      meta.push('<span class="dl-count" title="Total downloads">' +
         esc(formatNumber(file.downloads)) + (file.downloads === 1 ? ' download' : ' downloads') + '</span>');
     }
 
@@ -1541,7 +1569,6 @@
     document.title = title;
     els.title.textContent = title;
     els.brandTitle.textContent = CFG.brand || title;
-    els.subtitle.textContent = CFG.subtitle || 'Official FreeBasic builds, organized by type. Click any file to download.';
 
     els.sort.value = state.sort;
     updateSearchUI();

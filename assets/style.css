@@ -286,19 +286,12 @@ code {
 }
 
 h1 {
-  margin: 10px 0 10px;
+  margin: 10px 0 0;
   font-size: 32px;
   line-height: 1.18;
   font-weight: 700;
   letter-spacing: -0.025em;
   overflow-wrap: anywhere;
-}
-
-.lede {
-  margin: 0;
-  max-width: 640px;
-  font-size: 15px;
-  color: var(--text-2);
 }
 
 .meta-row {
@@ -1294,7 +1287,6 @@ body.is-dragging .folder.drop-target {
   .topbar-inner { padding: 0 16px; }
   .page { padding: 28px 16px 52px; }
   h1 { font-size: 26px; }
-  .lede { font-size: 14px; }
   .btn-label { display: none; }
   .btn-ghost { padding: 0 9px; }
   .btn-icon { width: 34px; padding: 0; justify-content: center; }

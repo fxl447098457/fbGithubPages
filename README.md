@@ -10,9 +10,10 @@
 
 当前数据源仓库为 `freebasic/fbc`，页面读取它的 Releases，并支持按版本切换文件列表：
 
-- GitHub Release 页面自动生成的 "Source code (zip / tar.gz)" 不在 Release 的 assets 里，本来就不会展示
-- `config.js` 的 `exclude` 会额外过滤名称含 `source` 的源码包（如 `FreeBASIC-1.10.1-source-bootstrap.tar.xz`）
-- **注意**：`freebasic/fbc` 的 GitHub Release 里只有源码包 `FreeBASIC-x.y.z-source-bootstrap.tar.xz` 和校验文件 `sha1sums.txt`（旧版本为 `sha1sums.txt.gz`），没有 Windows / Linux 编译产物；过滤源码包后每个版本只剩校验文件
+- Release 里的全部文件都会显示，不做过滤（`exclude` 默认留空），以后发布新文件也不会漏掉
+- 每个版本显示：assets 里的文件（`FreeBASIC-x.y.z-source-bootstrap.tar.xz` 源码包、`sha1sums.txt` 校验文件），以及 GitHub 自动生成的 `Source code (zip)`、`Source code (tar.gz)` 归档（直链 `github.com/.../archive/refs/tags/<tag>.zip` / `.tar.gz`，点开即下载）
+- 不想显示自动生成的 Source code 归档：把 `showSourceCode` 设为 `false`
+- **注意**：`freebasic/fbc` 的 GitHub Release 里没有 Windows / Linux 编译产物（官方二进制发布在 SourceForge）
 - 想换成自己的仓库：把 `owner` / `repo` 改成你的仓库，`layoutOwner` / `layoutRepo` 改成你的站点仓库即可
 
 ## 特性
@@ -56,8 +57,9 @@
 | `layoutOwner` / `layoutRepo` | 可选。管理模式保存 `layout.json` 的仓库（当前 `fxl447098457/fbGithubPages`）；不填则与 `owner` / `repo` 相同 |
 | `release` | `'latest'` = 最新稳定版；也可写死某个标签（如 `'1.10.1'`） |
 | `token` | 可选。匿名调用 API 每小时 60 次，填 token 可到 5000 次。**会暴露在页面源码里**，公开仓库一般不需要 |
-| `exclude` | 不展示的文件名正则（不区分大小写）。当前过滤名称含 `source` 的源码包 |
-| `title` / `brand` / `subtitle` | 浏览器与页面标题 / 顶栏短标题 / 副标题 |
+| `exclude` | 可选。不展示的文件名正则（不区分大小写），留空 = 全部显示（当前留空） |
+| `showSourceCode` | 是否显示 GitHub 为每个版本自动生成的 `Source code (zip / tar.gz)`（当前 `true`） |
+| `title` / `brand` / `subtitle` | 浏览器与页面标题 / 顶栏短标题；`subtitle` 可选，默认不显示 |
 | `showDownloadCount` | 是否显示 GitHub 统计的累计下载次数 |
 | `folders` | 文件夹分组规则，按数组顺序匹配，第一个命中的生效 |
 | `uncategorized` | 没有命中任何规则的文件归到这里（显示在最后） |
