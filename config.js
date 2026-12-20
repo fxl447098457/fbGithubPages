@@ -2,21 +2,36 @@
  * ============================================================
  *  站点配置
  * ============================================================
- *  把 owner / repo 改成你自己的 GitHub 仓库，页面就会自动读取
- *  该仓库 Release 里的资产（assets）并展示为下载列表。
+ *  owner / repo：数据源仓库。页面读取这个仓库 Releases 里的资产（assets）
+ *  并展示为下载列表（当前为 freebasic/fbc）。
  *
- *  公开仓库不需要 token。改完直接刷新页面即可，无需构建。
+ *  layoutOwner / layoutRepo：管理模式保存 layout.json 的仓库。
+ *  数据源是别人的仓库时，填你自己的站点仓库；不填则与 owner / repo 相同。
+ *
  *  owner / repo 留空时页面会以「演示模式」展示示例数据。
+ *  改完直接刷新页面即可，无需构建。
  */
 window.FM_CONFIG = {
-  // ── GitHub 仓库 ──────────────────────────────────────────
-  owner: 'fxl447098457',   // GitHub 用户名或组织名
-  repo: 'fbGithubPages',   // 仓库名
+  // ── 数据源仓库 ──────────────────────────────────────────
+  owner: 'freebasic',       // GitHub 用户名或组织名
+  repo: 'fbc',              // 仓库名
+
+  // ── 管理模式保存 layout.json 的仓库（可选） ──────────────
+  // 管理模式下新建 / 重命名文件夹、拖放归类的结果会提交到这里的 layout.json。
+  // 数据源是别人的仓库时，这里填你自己的站点仓库；token 需要对该仓库有 Contents 写权限。
+  layoutOwner: 'fxl447098457',
+  layoutRepo: 'fbGithubPages',
 
   // ── 版本 ─────────────────────────────────────────────────
-  release: 'latest',  // 'latest' = 最新稳定版；也可以写死标签，如 'v1.2.0'
+  release: 'latest',  // 'latest' = 最新稳定版；也可以写死标签，如 '1.10.1'
   // token: '',       // 可选：匿名调用 API 每小时 60 次，填 token 可到 5000 次。
                       // 注意 token 会暴露在页面源码里，公开仓库一般不需要。
+
+  // ── 过滤 ─────────────────────────────────────────────────
+  // 不展示的文件名（正则，不区分大小写）。GitHub Release 页面自动生成的
+  // "Source code (zip / tar.gz)" 本来就不在 assets 里，不会出现；
+  // 这里额外排除真正的源码包（例如 FreeBASIC-1.10.1-source-bootstrap.tar.xz）。
+  exclude: '[-_.]source([-_.]|$)',
 
   // ── 外观文案 ─────────────────────────────────────────────
   title: 'Index of FreeBasic official builds.',
@@ -35,12 +50,12 @@ window.FM_CONFIG = {
     },
     {
       name: 'Archives',
-      desc: 'Portable builds, source snapshots and other archives',
+      desc: 'Compressed archives and packages',
       match: '\\.(zip|7z|rar|tar|gz|tgz|xz|bz2|zst)$'
     },
     {
       name: 'Documents',
-      desc: 'Manuals, changelogs and licenses',
+      desc: 'Checksums, readmes and other text files',
       match: '\\.(pdf|md|txt|docx?|xlsx?|pptx?|epub|csv)$'
     },
     {
@@ -59,7 +74,7 @@ window.FM_CONFIG = {
   // 没写在这里的文件只显示大小、更新时间和下载次数。
   files: {
     // 示例（按需取消注释并改成你的文件名）：
-    // 'app-1.2.0-win64.exe': 'Windows 64-bit installer (recommended)',
-    // 'app-1.2.0-macos.dmg': { desc: 'macOS disk image', folder: 'Installers' }
+    // 'sha1sums.txt': 'SHA-1 checksums for the release files',
+    // 'FreeBASIC-1.10.1-win64.zip': { desc: 'Windows 64-bit build', folder: 'Installers' }
   }
 };

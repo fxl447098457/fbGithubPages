@@ -14,6 +14,8 @@
   const DEFAULTS = {
     owner: '',
     repo: '',
+    layoutOwner: '',
+    layoutRepo: '',
     release: 'latest',
     token: '',
     title: 'Index of FreeBasic official builds.',
@@ -27,8 +29,12 @@
   };
 
   const CFG = Object.assign({}, DEFAULTS, window.FM_CONFIG || {});
+  CFG.exclude = CFG.exclude || '';
 
-  // 支持 URL 临时覆盖仓库：?repo=owner/name&tag=v1.0（方便本地调试）
+  // 支持 URL 临时覆盖（方便本地调试）：
+  //   ?repo=owner/name   数据源仓库
+  //   ?layout=owner/name 管理模式保存 layout.json 的仓库
+  //   ?tag=1.10.1        默认展示的版本标签
   try {
     const sp = new URLSearchParams(location.search);
     const rp = sp.get('repo');
@@ -38,6 +44,12 @@
       CFG.repo = rp.slice(i + 1).trim();
       CFG.demo = false;
     }
+    const lp = sp.get('layout');
+    if (lp && lp.indexOf('/') !== -1) {
+      const j = lp.indexOf('/');
+      CFG.layoutOwner = lp.slice(0, j).trim();
+      CFG.layoutRepo = lp.slice(j + 1).trim();
+    }
     const tg = sp.get('tag');
     if (tg) CFG.release = tg;
   } catch (e) { /* 忽略 URL 解析问题 */ }
@@ -45,6 +57,16 @@
   const OTHER_ID = '__other__';
   const TOKEN_KEY = 'fm-gh-token';
   const LAYOUT_FILE = 'layout.json';
+
+  // 不展示的文件（config.js 的 exclude 正则，不区分大小写）
+  const EXCLUDE_RE = (function () {
+    if (!CFG.exclude) return null;
+    try { return new RegExp(String(CFG.exclude), 'i'); } catch (e) { return null; }
+  })();
+
+  function isExcludedFile(name) {
+    return !!(EXCLUDE_RE && EXCLUDE_RE.test(name));
+  }
 
   /* ---------- 状态 ---------- */
 
@@ -216,7 +238,7 @@
           desc: a.desc || '',
           downloads: typeof a.downloads === 'number' ? a.downloads : (typeof a.download_count === 'number' ? a.download_count : null)
         };
-      }).filter(function (a) { return !!a.name; })
+      }).filter(function (a) { return !!a.name && !isExcludedFile(a.name); })
     };
   }
 
@@ -262,7 +284,7 @@
         mk('Aurora-2.4.1-linux-x86_64.AppImage', 63438848, 4, 377, 'Single-file Linux executable, no install needed'),
         mk('Aurora-2.4.1-portable-win64.zip', 49545216, 3, 512, 'Portable Windows build, unzip and run'),
         mk('Aurora-2.4.1-linux-x64.tar.gz', 50331648, 4, 208, 'Linux tarball build'),
-        mk('Aurora-2.4.1-source.zip', 8912896, 3, 96, 'Source code snapshot'),
+        mk('Aurora-2.4.1-docs.zip', 8912896, 3, 96, 'Documentation bundle'),
         mk('User-Guide.pdf', 4194304, 5, 431, 'Complete user guide and FAQ'),
         mk('CHANGELOG.md', 18432, 3, 55, 'What changed in v2.4.1'),
         mk('Aurora-2.4.1-checksums.txt', 1536, 3, 88, 'SHA-256 checksums to verify your download'),
@@ -379,10 +401,10 @@
     state.hasLayout = false;
     state.layout = { version: 1, folders: [], placement: {} };
     state.layoutSha = null;
-    if (state.usingDemo || !CFG.owner || !CFG.repo) return;
+    if (state.usingDemo || !layoutOwnerName() || !layoutRepoName()) return;
     try {
       const url = 'https://raw.githubusercontent.com/' +
-        encodeURIComponent(CFG.owner) + '/' + encodeURIComponent(CFG.repo) +
+        encodeURIComponent(layoutOwnerName()) + '/' + encodeURIComponent(layoutRepoName()) +
         '/HEAD/' + LAYOUT_FILE + '?t=' + Date.now();
       const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) return;
@@ -769,8 +791,21 @@
 
   /* ---------- 保存 layout.json 到仓库 ---------- */
 
-  function apiRepoBase() {
+  function sourceRepoBase() {
     return 'https://api.github.com/repos/' + encodeURIComponent(CFG.owner) + '/' + encodeURIComponent(CFG.repo);
+  }
+
+  function layoutOwnerName() {
+    return CFG.layoutOwner || CFG.owner || '';
+  }
+
+  function layoutRepoName() {
+    return CFG.layoutRepo || CFG.repo || '';
+  }
+
+  // 管理模式读写的 layout.json 所在仓库（数据源可以是别人的仓库）
+  function layoutRepoBase() {
+    return 'https://api.github.com/repos/' + encodeURIComponent(layoutOwnerName()) + '/' + encodeURIComponent(layoutRepoName());
   }
 
   function authHeaders() {
@@ -789,7 +824,7 @@
   }
 
   async function putLayout(knownSha) {
-    const api = apiRepoBase() + '/contents/' + LAYOUT_FILE;
+    const api = layoutRepoBase() + '/contents/' + LAYOUT_FILE;
     const headers = authHeaders();
     let sha = knownSha;
     if (!sha) {
@@ -1106,7 +1141,7 @@
       if (!ures.ok) return { ok: false, reason: 'network' };
       const uj = await ures.json();
 
-      const rres = await fetch(apiRepoBase(), { headers: headers, cache: 'no-store' });
+      const rres = await fetch(layoutRepoBase(), { headers: headers, cache: 'no-store' });
       if (rres.status === 401) return { ok: false, reason: 'invalid' };
       if (rres.status === 403 || rres.status === 404) return { ok: false, reason: 'noaccess' };
       if (!rres.ok) return { ok: false, reason: 'network' };
@@ -1121,7 +1156,7 @@
 
   function authErrorText(reason) {
     if (reason === 'readonly') return 'This token cannot write to the repository. Set Contents permission to Read and write and approve the repository.';
-    if (reason === 'noaccess') return 'This token has no access to ' + CFG.owner + '/' + CFG.repo + '.';
+    if (reason === 'noaccess') return 'This token has no access to ' + layoutOwnerName() + '/' + layoutRepoName() + '.';
     if (reason === 'network') return 'Could not reach GitHub. Check your connection and try again.';
     return 'Token is invalid or expired.';
   }
@@ -1134,7 +1169,7 @@
         (message ? '<p class="dlg-text dlg-note">' + esc(message) + '</p>' : '') +
         '<p class="dlg-text">To edit folders you need a GitHub token with write access to this repository.</p>' +
         '<ol class="dlg-steps">' +
-          '<li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Fine-grained tokens</a> and create a token for <code>' + esc(CFG.owner + '/' + CFG.repo) + '</code>.</li>' +
+          '<li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Fine-grained tokens</a> and create a token for <code>' + esc(layoutOwnerName() + '/' + layoutRepoName()) + '</code>.</li>' +
           '<li>Set <strong>Contents</strong> permission to <strong>Read and write</strong>.</li>' +
           '<li>Paste the token below. It is stored only in this browser.</li>' +
         '</ol>' +
@@ -1326,7 +1361,7 @@
     try {
       const headers = { Accept: 'application/vnd.github+json' };
       if (CFG.token) headers.Authorization = 'Bearer ' + CFG.token;
-      const url = apiRepoBase() + '/releases?per_page=50';
+      const url = sourceRepoBase() + '/releases?per_page=50';
 
       const res = await fetch(url, { headers: headers, signal: controller.signal });
       if (!res.ok) {
@@ -1335,12 +1370,14 @@
         throw new Error('HTTP ' + res.status);
       }
 
-      const data = await res.json();
+      const rel = await res.json();
       await fetchLayout();
 
-      const list = (Array.isArray(data) ? data : [])
+      // 过滤掉没有可展示文件的版本（例如只包含被 exclude 排除的源码包）
+      const list = (Array.isArray(rel) ? rel : [])
         .filter(function (r) { return r && !r.draft; })
-        .map(normalizeRelease);
+        .map(normalizeRelease)
+        .filter(function (r) { return r.assets.length > 0; });
 
       if (!list.length) {
         state.releases = [];
